@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+import OSLog
+
+private let engineLog = Logger(subsystem: "gg.tame.pulse", category: "SensorEngine")
 
 @MainActor
 final class SensorEngine: ObservableObject {
@@ -17,7 +20,9 @@ final class SensorEngine: ObservableObject {
     private var didProbeFans = false
 
     private init() {
+        // dropFirst avoids an immediate restart() when subscribing to @Published.
         settings.$refreshRate
+            .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.restart()
@@ -28,6 +33,7 @@ final class SensorEngine: ObservableObject {
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        engineLog.info("Sensor engine started (interval \(self.settings.refreshRate.rawValue, privacy: .public)s)")
         refresh()
         schedule()
     }
@@ -36,6 +42,7 @@ final class SensorEngine: ObservableObject {
         timer?.invalidate()
         timer = nil
         isRunning = false
+        engineLog.info("Sensor engine stopped")
     }
 
     func restart() {
@@ -46,6 +53,10 @@ final class SensorEngine: ObservableObject {
     func refresh() {
         var next = SystemSnapshot()
         next.cpu = CPUSensor.sample()
+        // Keep last valid CPU temperature if this sample temporarily failed.
+        if next.cpu.temperatureCelsius == nil {
+            next.cpu.temperatureCelsius = snapshot.cpu.temperatureCelsius
+        }
         next.gpu = GPUSensor.sample(cpuTemperature: next.cpu.temperatureCelsius)
         next.memory = MemorySensor.sample()
         next.fans = FanSensor.sample()
@@ -77,13 +88,14 @@ final class SensorEngine: ObservableObject {
 
     private func schedule() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: settings.refreshRate.rawValue, repeats: true) { [weak self] _ in
+        // Create + add once for .common mode (avoid scheduledTimer double-registration).
+        let interval = settings.refreshRate.rawValue
+        let newTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refresh()
             }
         }
-        if let timer {
-            RunLoop.main.add(timer, forMode: .common)
-        }
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
     }
 }

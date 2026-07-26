@@ -2,13 +2,16 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class MenuBarController {
+final class MenuBarController: NSObject, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var engine = SensorEngine.shared
     private var settings = AppSettings.shared
     private var lastRenderedText: String?
     private var observationTask: Task<Void, Never>?
+    private var eventMonitor: Any?
+    private var localEventMonitor: Any?
+    private var defaultsObserver: NSObjectProtocol?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -16,11 +19,14 @@ final class MenuBarController {
         item.button?.action = #selector(togglePopover(_:))
         item.button?.imagePosition = .imageLeading
         item.button?.imageScaling = .scaleProportionallyDown
+        // Ensure the status button sends mouse-down actions (needed for toggle).
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
 
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
         popover.contentSize = NSSize(width: 320, height: 520)
         popover.contentViewController = NSHostingController(
             rootView: DashboardView()
@@ -33,14 +39,12 @@ final class MenuBarController {
 
         observationTask = Task { [weak self] in
             guard let self else { return }
-            // Observe snapshot + settings changes without a busy timer.
             for await _ in NotificationCenter.default.notifications(named: .pulseSnapshotDidUpdate) {
                 self.updateButton(force: false)
             }
         }
 
-        // Also refresh when settings that affect the title change.
-        NotificationCenter.default.addObserver(
+        defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: nil,
             queue: .main
@@ -52,13 +56,81 @@ final class MenuBarController {
     }
 
     @objc private func togglePopover(_ sender: Any?) {
-        guard let button = statusItem?.button, let popover else { return }
+        guard let popover else { return }
         if popover.isShown {
-            popover.performClose(sender)
+            closePopover()
         } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+            showPopover()
         }
+    }
+
+    private func showPopover() {
+        guard let button = statusItem?.button, let popover, !popover.isShown else { return }
+        // Accessory apps often fail to auto-dismiss transient popovers unless we
+        // activate briefly and install an outside-click monitor.
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        startEventMonitor()
+    }
+
+    private func closePopover() {
+        popover?.performClose(nil)
+        stopEventMonitor()
+    }
+
+    private func startEventMonitor() {
+        stopEventMonitor()
+
+        // Global: clicks in other apps / desktop (accessory apps need this).
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                self?.closePopover()
+            }
+        }
+
+        // Local: clicks in our process that land outside the popover content.
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let popover = self.popover, popover.isShown else { return event }
+            if let contentView = popover.contentViewController?.view,
+               let popoverWindow = contentView.window {
+                let pointInScreen = event.window?.convertPoint(toScreen: event.locationInWindow)
+                    ?? NSEvent.mouseLocation
+                if !popoverWindow.frame.contains(pointInScreen) {
+                    // Allow the status item button to handle toggle itself.
+                    if let button = self.statusItem?.button,
+                       let buttonWindow = button.window {
+                        let buttonRect = button.convert(button.bounds, to: nil)
+                        let buttonScreen = buttonWindow.convertToScreen(buttonRect)
+                        if buttonScreen.contains(pointInScreen) {
+                            return event
+                        }
+                    }
+                    self.closePopover()
+                }
+            }
+            return event
+        }
+    }
+
+    private func stopEventMonitor() {
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+        if let localEventMonitor {
+            NSEvent.removeMonitor(localEventMonitor)
+            self.localEventMonitor = nil
+        }
+    }
+
+    // MARK: - NSPopoverDelegate
+
+    func popoverDidClose(_ notification: Notification) {
+        stopEventMonitor()
+    }
+
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        true
     }
 
     private func updateButton(force: Bool) {
@@ -93,7 +165,7 @@ enum MenuBarRenderer {
         let height: CGFloat = 18
         let width = 4 + 14 + 4 + ceil(textWidth) + 4
 
-        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
             let iconRect = NSRect(x: 4, y: (height - 14) / 2, width: 14, height: 14)
             icon.draw(in: iconRect)
 

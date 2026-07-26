@@ -21,6 +21,32 @@ final class FanCurveTests: XCTestCase {
     }
 }
 
+final class CPUTemperatureStabilityTests: XCTestCase {
+    func testCPUTemperatureRemainsAvailableAcrossSamples() async throws {
+        // Prime CPU usage counters, then sample repeatedly.
+        _ = CPUSensor.sample()
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        var seen: [Double] = []
+        for _ in 0..<5 {
+            let sample = CPUSensor.sample()
+            if let temp = sample.temperatureCelsius {
+                seen.append(temp)
+                XCTAssertGreaterThan(temp, 0)
+                XCTAssertLessThan(temp, 120)
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+
+        XCTAssertFalse(seen.isEmpty, "Expected at least one valid CPU temperature reading")
+        // After the first valid reading, subsequent samples must not clear to nil.
+        _ = CPUSensor.sample()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let later = CPUSensor.sample()
+        XCTAssertNotNil(later.temperatureCelsius, "CPU temperature must not disappear after polling")
+    }
+}
+
 final class TemperatureUnitTests: XCTestCase {
     func testCelsiusFormatting() {
         XCTAssertEqual(TemperatureUnit.celsius.format(58), "58°C")

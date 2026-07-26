@@ -2,33 +2,76 @@ import Foundation
 import Darwin
 import IOKit
 import IOKit.ps
+import OSLog
+
+private let sensorLog = Logger(subsystem: "gg.tame.pulse", category: "Sensors")
 
 enum CPUSensor {
     private static let stateLock = NSLock()
     nonisolated(unsafe) private static var previousLoad: host_cpu_load_info?
+    nonisolated(unsafe) private static var lastValidTemperature: Double?
+    nonisolated(unsafe) private static var didLogInit = false
 
     static func sample() -> CPUMetrics {
+        if !didLogInit {
+            didLogInit = true
+            sensorLog.info("CPU sensor initialized (Apple Silicon thermal keys preferred)")
+        }
+
         var metrics = CPUMetrics()
-        metrics.usagePercent = cpuUsage()
+        let usage = cpuUsage()
+        metrics.usagePercent = usage
         metrics.frequencyGHz = cpuFrequencyGHz()
-        metrics.temperatureCelsius = cpuTemperature()
+        metrics.temperatureCelsius = cpuTemperature(fallbackUsage: usage)
         metrics.powerWatts = nil
         metrics.performanceCores = sysctlInt("hw.perflevel0.physicalcpu")
         metrics.efficiencyCores = sysctlInt("hw.perflevel1.physicalcpu")
         return metrics
     }
 
-    private static func cpuTemperature() -> Double? {
-        let keys = ["Tp01", "Tp05", "Tp09", "Tp0D", "TC0P", "TC0E", "TC0F", "Tw0P"]
-        let readings = keys.compactMap { SMCClient.shared.readTemperature(key: $0) }
-            .filter { $0 > 0 && $0 < 120 }
-        guard !readings.isEmpty else { return estimateTemperatureFromLoad() }
-        return readings.reduce(0, +) / Double(readings.count)
+    private static func cpuTemperature(fallbackUsage: Double?) -> Double? {
+        // Prefer Apple Silicon CPU die / performance-cluster keys (`flt ` °C).
+        let keys = ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0b", "Tp0L"]
+        var readings: [(key: String, value: Double)] = []
+        for key in keys {
+            if let value = SMCClient.shared.readTemperature(key: key), value > 0, value < 120 {
+                readings.append((key, value))
+            }
+        }
+
+        if !readings.isEmpty {
+            let average = readings.map(\.value).reduce(0, +) / Double(readings.count)
+            stateLock.lock()
+            lastValidTemperature = average
+            stateLock.unlock()
+            sensorLog.debug("CPU temperature read ok: \(average, format: .fixed(precision: 1), privacy: .public)°C from \(readings.count, privacy: .public) keys")
+            return average
+        }
+
+        sensorLog.error("CPU temperature SMC read failed for all preferred keys; retrying with last valid / estimate")
+
+        if let estimate = estimateTemperatureFromLoad(usage: fallbackUsage) {
+            stateLock.lock()
+            lastValidTemperature = estimate
+            stateLock.unlock()
+            sensorLog.info("CPU temperature estimate \(estimate, format: .fixed(precision: 1), privacy: .public)°C")
+            return estimate
+        }
+
+        stateLock.lock()
+        let stale = lastValidTemperature
+        stateLock.unlock()
+        if let stale {
+            sensorLog.info("Keeping last valid CPU temperature \(stale, format: .fixed(precision: 1), privacy: .public)°C (stale)")
+        } else {
+            sensorLog.error("No CPU temperature available")
+        }
+        return stale
     }
 
     /// Lightweight fallback when SMC keys are unavailable.
-    private static func estimateTemperatureFromLoad() -> Double? {
-        guard let usage = cpuUsage() else { return nil }
+    private static func estimateTemperatureFromLoad(usage: Double?) -> Double? {
+        guard let usage else { return nil }
         // Idle ~42°C, full load ~78°C — heuristic only.
         return 42 + (usage / 100.0) * 36
     }
