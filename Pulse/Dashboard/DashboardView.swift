@@ -57,6 +57,14 @@ struct DashboardView: View {
             }
             Spacer()
             Button {
+                AppDelegate.updates.checkForUpdates(nil)
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(.plain)
+            .help("Check for Updates…")
+            .accessibilityLabel("Check for Updates")
+            Button {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")

@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: Scripts/build_release.sh
+      - run: codesign --verify --deep --strict build/DerivedData/Build/Products/Release/Pulse.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-arm64
+          path: |
+            build/*.dmg
+            build/*.zip
+      - if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes build/*.zip build/*.dmg

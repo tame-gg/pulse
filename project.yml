@@ -15,14 +15,22 @@ settings:
     VALID_ARCHS: arm64
     EXCLUDED_ARCHS: x86_64 i386
     PRODUCT_NAME: Pulse
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.1"
+    CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Automatic
-    ENABLE_HARDENED_RUNTIME: YES
+    # Ad-hoc builds lack a Team ID for library validation. Developer ID archives
+    # should set ENABLE_HARDENED_RUNTIME=YES together with their signing identity.
+    ENABLE_HARDENED_RUNTIME: NO
     COMBINE_HIDPI_IMAGES: YES
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle.git
+    exactVersion: 2.11.1
 targets:
   Pulse:
     type: application
+    dependencies:
+      - package: Sparkle
     platform: macOS
     sources:
       - path: Pulse

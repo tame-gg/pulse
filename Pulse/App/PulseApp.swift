@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Sparkle
 
 @main
 struct PulseApp: App {
@@ -16,6 +17,7 @@ struct PulseApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     private var menuBarController: MenuBarController?
     private var unsupportedWindow: NSWindow?
 
@@ -27,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        Self.updates.startUpdater()
         SensorEngine.shared.start()
         menuBarController = MenuBarController()
         menuBarController?.start()
