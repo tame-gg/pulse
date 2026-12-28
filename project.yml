@@ -15,8 +15,8 @@ settings:
     VALID_ARCHS: arm64
     EXCLUDED_ARCHS: x86_64 i386
     PRODUCT_NAME: Pulse
-    MARKETING_VERSION: "0.1.1"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.1.2"
+    CURRENT_PROJECT_VERSION: "3"
     CODE_SIGN_STYLE: Automatic
     # Ad-hoc builds lack a Team ID for library validation. Developer ID archives
     # should set ENABLE_HARDENED_RUNTIME=YES together with their signing identity.
