@@ -1,0 +1,24 @@
+name: release packages
+on:
+  workflow_call:
+
+jobs:
+  macos:
+    if: github.repository == 'tame-gg/pulse' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, macOS, ARM64, m1-pro]
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v xcodegen || brew install xcodegen
+      - run: Scripts/build_release.sh
+      - run: codesign --verify --deep --strict build/DerivedData/Build/Products/Release/Pulse.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-arm64
+          path: |
+            build/*.dmg
+            build/*.zip
+      - if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes build/*.zip build/*.dmg
